@@ -1,0 +1,11 @@
+name: ham
+version: 3.0.0
+description: "HAM — hybrid long-term memory: temporal fact store (supersede, never silently delete), BM25+vector recall fused with RRF, LLM fact extraction at session end, optional recall planner and nightly topic cards. Storage and embeddings are local; LLM steps use the model you configure."
+pip_dependencies:
+  - fastembed==0.8.0
+  - numpy==2.5.4
+  - onnxruntime==1.27.0
+hooks:
+  - on_session_end
+  - on_pre_compress
+  - on_memory_write
