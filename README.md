@@ -1,14 +1,42 @@
 # HAM — Hermes Advanced Memory
 
-Long-term memory for Hermes Agent
-as a native **MemoryProvider plugin**:
+**Long-term memory for Hermes Agent that fills itself, stays quiet until it
+is useful, and knows when a fact stopped being true.**
 
-- a temporal **fact store** (facts are superseded, never silently deleted),
-- **hybrid recall** (local embeddings + BM25, fused with RRF) injected each turn,
-- automatic **fact extraction** at session boundaries, journaled so a crash
-  or a failed model call cannot lose the input,
-- optional: a **recall query planner**, nightly **topic cards** with
-  housekeeping proposals, and search aliases.
+HAM is a native **MemoryProvider plugin**. It turns your conversations into
+durable facts, puts the relevant ones in front of the model before each
+reply, and keeps the old version as history when something changes.
+
+## What HAM is best at
+
+- **Remembering without being asked.** At session end, before context
+  compression and on `/reset`, one LLM call turns the conversation into
+  durable facts and a short episode summary. No "save this" commands and no
+  curation chores.
+- **Facts that change.** A new fact supersedes the old one instead of piling
+  up next to it. The old one stays as queryable history; nothing is silently
+  deleted.
+- **Quiet, relevant recall.** Local embeddings and BM25 are fused with RRF,
+  and a fact is injected only when it is related to the current message.
+  When nothing fits, nothing is injected, so memory does not fill the
+  context with noise.
+- **Not losing what you said.** The turns to extract are journaled in the
+  database before the model call. A crash, a timeout or a provider outage
+  delays extraction; it cannot lose the input.
+- **Staying small.** One SQLite file and embeddings computed on your own
+  machine. No vector database, no extra service, no API keys of its own.
+- **Working in your language.** Multilingual embeddings and
+  diacritics-insensitive full-text search; the prompts and word lists are
+  yours to adapt.
+- **Keeping itself tidy.** An optional nightly review writes topic cards that
+  sum up what is known about each subject and retires duplicates and stale
+  facts, after a backup and only by superseding. Anything that touches your
+  own decisions or preferences is left for you.
+- **Showing its work.** `hermes ham health` fails closed when the embedder,
+  the embeddings or the journal are not in order, and `bench.py` measures
+  recall and noise on your own conversations. In a blind evaluation on 44
+  conversation turns the optional recall planner raised helpful injected
+  facts from 17 to 49.
 
 Storage and embeddings are local. The LLM steps use the model you configure
 (see [Where your data goes](#where-your-data-goes)). Everything optional is
