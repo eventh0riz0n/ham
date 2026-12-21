@@ -45,22 +45,44 @@ off by default.
 ## Install
 
 Requires Hermes Agent with memory-provider plugins and Python 3.12 or newer
-(the pinned NumPy needs it).
+(tested on 3.12, 3.13 and 3.14).
+
+HAM's local-embedding runtime is declared as version ranges, not exact pins:
+`fastembed>=0.8.0,<0.9`, `numpy>=2.0,<3`, `onnxruntime>=1.19,<2`
+(`plugin.yaml` `pip_dependencies` and `runtime-requirements.txt`). Hermes
+resolves plugin dependencies together with its own exact pins, so the ranges
+let it keep the numpy and onnxruntime it already ships. fastembed stays on
+0.8.x so stored and new embeddings come from the same model code.
+
+**With the Hermes plugin installer** (recommended where your Hermes has it):
+
+```bash
+hermes plugins install eventh0riz0n/ham --yes-deps --enable
+hermes config set memory.provider ham   # current Hermes already sets it
+hermes ham health
+```
+
+`--yes-deps` lets Hermes prepare the Python dependencies in a
+non-interactive run. If they were not prepared (for example after
+`--no-deps`), `hermes memory setup ham` prepares them.
+
+**By hand:**
 
 1. Clone or copy this repository to `$HERMES_HOME/plugins/ham/` (usually
    `~/.hermes/plugins/ham/`). User plugins are discovered automatically.
-2. Install the pinned local-embedding runtime (`runtime-requirements.txt`:
-   fastembed 0.8.0, numpy 2.5.4, onnxruntime 1.27.0) into the Python
-   environment Hermes runs in:
+2. Install the local-embedding runtime (`runtime-requirements.txt`) into the
+   Python environment Hermes runs in:
 
    ```bash
    bash scripts/install-runtime-deps.sh /path/to/hermes/venv/bin/python
    ```
 
-   The installer needs `uv`. It verifies the exact versions and a real
-   384-dimensional embedding (`scripts/check-runtime.py`), prefers the local
-   `uv` cache, and does nothing when the runtime is already healthy. Without
-   the argument it uses the Python next to the `hermes` executable.
+   The installer needs `uv`. It first runs `scripts/check-runtime.py`, which
+   loads the embedding model and requires one finite 384-dimensional vector.
+   When that probe passes it changes nothing. Otherwise it installs the
+   ranges, preferring the local `uv` cache, keeps installed packages that
+   already satisfy them, and runs the probe again. Without the argument it
+   uses the Python next to the `hermes` executable.
 3. Activate the provider in `config.yaml`:
 
    ```yaml
@@ -73,8 +95,9 @@ Requires Hermes Agent with memory-provider plugins and Python 3.12 or newer
 
 The first use downloads the embedding model
 (`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, 384
-dimensions, multilingual). Without the embedding runtime HAM still works and
-recall degrades to BM25.
+dimensions, multilingual, about 240 MB; `FASTEMBED_CACHE_PATH` sets where it
+is kept). Without the embedding runtime HAM still works and recall degrades
+to BM25.
 
 ### Upgrading from 2.x
 

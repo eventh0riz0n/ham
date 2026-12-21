@@ -1,34 +1,36 @@
 #!/usr/bin/env python3
-"""Fail closed when HAM's local embedding runtime is unusable."""
+"""Fail closed when HAM's local embedding runtime is unusable.
+
+The embedding probe decides: fastembed must load the model and return one
+finite 384-dimensional vector. The allowed versions are declared only in
+runtime-requirements.txt and plugin.yaml; the installed versions are printed
+for diagnostics, never compared against a second list here.
+"""
 
 from __future__ import annotations
 
 import math
 import sys
 import warnings
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
-# Must match runtime-requirements.txt and plugin.yaml pip_dependencies.
-EXPECTED = {
-    "fastembed": ("0.8.0",),
-    "numpy": ("2.5.4",),
-    "onnxruntime": ("1.27.0",),
-}
+PACKAGES = ("fastembed", "numpy", "onnxruntime")
 MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DIMENSIONS = 384
 
 
+def _installed() -> str:
+    found = []
+    for name in PACKAGES:
+        try:
+            found.append(f"{name}={version(name)}")
+        except PackageNotFoundError:
+            found.append(f"{name}=missing")
+    return ", ".join(found)
+
+
 def main() -> int:
     try:
-        installed = {name: version(name) for name in EXPECTED}
-        mismatches = {
-            name: {"expected": expected, "installed": installed[name]}
-            for name, expected in EXPECTED.items()
-            if installed[name] not in expected
-        }
-        if mismatches:
-            raise RuntimeError(f"version mismatch: {mismatches}")
-
         warnings.filterwarnings(
             "ignore",
             message=r"The model .* now uses mean pooling instead of CLS embedding.*",
@@ -45,15 +47,15 @@ def main() -> int:
             )
     except Exception as exc:
         print(
-            f"HAM runtime dependency check FAILED: {type(exc).__name__}: {exc}",
+            f"HAM runtime dependency check FAILED: {type(exc).__name__}: {exc} "
+            f"({_installed()})",
             file=sys.stderr,
         )
         return 1
 
     print(
-        "HAM runtime dependency check OK: "
-        + ", ".join(f"{name}={installed[name]}" for name in sorted(installed))
-        + f", model={MODEL}, dimensions={DIMENSIONS}"
+        f"HAM runtime dependency check OK: {_installed()}, "
+        f"model={MODEL}, dimensions={DIMENSIONS}"
     )
     return 0
 

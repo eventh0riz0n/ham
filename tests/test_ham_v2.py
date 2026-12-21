@@ -53,18 +53,50 @@ def test_invalid_boolean_config_fails_closed():
     assert cli_mod._as_bool("definitely-not-a-boolean", False) is False
 
 
+def _requirement_lines(path):
+    return [
+        line.strip() for line in path.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
 def test_manifest_uses_memory_provider_dependency_key():
     import yaml
 
     manifest = yaml.safe_load((PLUGIN_DIR / "plugin.yaml").read_text())
-    assert manifest["pip_dependencies"] == [
-        "fastembed==0.8.0",
-        "numpy==2.5.4",
-        "onnxruntime==1.27.0",
+    assert [r.split(">=")[0] for r in manifest["pip_dependencies"]] == [
+        "fastembed", "numpy", "onnxruntime",
     ]
     assert "python_dependencies" not in manifest
-    requirements = (PLUGIN_DIR / "runtime-requirements.txt").read_text().split()
+    requirements = _requirement_lines(PLUGIN_DIR / "runtime-requirements.txt")
     assert requirements == manifest["pip_dependencies"]
+
+
+def test_dependencies_are_bounded_ranges_that_admit_host_pins():
+    # Hermes resolves plugin dependencies together with its own exact pins, so
+    # an exact pin here made HAM uninstallable as soon as Hermes moved on.
+    import yaml
+    from packaging.requirements import Requirement
+
+    manifest = yaml.safe_load((PLUGIN_DIR / "plugin.yaml").read_text())
+    reqs = {Requirement(spec).name: Requirement(spec) for spec in manifest["pip_dependencies"]}
+    for req in reqs.values():
+        operators = {s.operator for s in req.specifier}
+        assert "==" not in operators and "===" not in operators, str(req)
+        assert ">=" in operators and "<" in operators, str(req)
+
+    def admits(name, version):
+        return reqs[name].specifier.contains(version)
+
+    # The versions HAM 3.0.0 pinned, and the ones a current Hermes image ships.
+    for name, version in [("fastembed", "0.8.0"), ("numpy", "2.5.4"), ("onnxruntime", "1.27.0"),
+                          ("numpy", "2.5.5"), ("onnxruntime", "1.32.0"), ("fastembed", "0.8.1")]:
+        assert admits(name, version), (name, version)
+    # Capped on the major version; fastembed (0.x) on the minor, because a new
+    # minor may change how the model embeds and desync stored vectors.
+    for name, version in [("numpy", "3.0.0"), ("onnxruntime", "2.0.0"), ("fastembed", "0.9.0"),
+                          ("numpy", "1.26.4"), ("fastembed", "0.7.4")]:
+        assert not admits(name, version), (name, version)
 
 
 def test_runtime_installer_is_self_contained_and_portable():
@@ -75,6 +107,9 @@ def test_runtime_installer_is_self_contained_and_portable():
     assert not re.search(r"/(home|Users)/", installer)  # no hard-coded user paths
     assert 'CHECK_SCRIPT="${HAM_RUNTIME_CHECK:-$SCRIPT_DIR/check-runtime.py}"' in installer
     assert 'command -v uv' in installer
+    # The embedding probe decides; versions are declared only in the
+    # requirement files, never in a second list in the checker.
+    assert not re.search(r"\d+\.\d+\.\d+", checker.read_text())
 
 
 class FakeEmbedder:
