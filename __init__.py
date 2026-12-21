@@ -560,8 +560,9 @@ class HamMemoryProvider(MemoryProvider):
             f"# HAM Memory\n"
             f"Local long-term memory active ({s['active']} facts). Relevant facts are "
             f"auto-injected each turn as <memory-context>. For explicit lookups or "
-            f"storing durable facts use the ham_memory tool. Facts are also extracted "
-            f"automatically when the session ends."
+            f"storing durable facts use the ham_memory tool."
+            + ("" if self._agent_context == NOT_LISTED_CONTEXT else
+               " Facts are also extracted automatically when the session ends.")
         )
 
     # -- read path ---------------------------------------------------------------

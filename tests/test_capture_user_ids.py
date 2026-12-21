@@ -201,3 +201,14 @@ def test_planner_runs_for_an_unlisted_person(tmp_path):
         assert p._planner_active()
     finally:
         p.shutdown()
+
+
+@pytest.mark.parametrize("user_id,promised", [("111", True), ("999", False)])
+def test_prompt_promises_extraction_only_where_it_happens(monkeypatch, tmp_path, user_id, promised):
+    provider, store = _mock_provider(
+        monkeypatch, tmp_path, {"capture_user_ids": ["111"]},
+        platform="telegram", agent_context="primary", user_id=user_id)
+    store.stats.return_value = {"active": 3}
+    block = provider.system_prompt_block()
+    assert "ham_memory tool" in block
+    assert ("extracted automatically" in block) is promised
