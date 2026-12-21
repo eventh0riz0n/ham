@@ -713,10 +713,6 @@ def provider(tmp_path):
         "extract_provider": "provider-x",
         "extract_model": "model-y",
         "extract_reasoning_effort": "high",
-        # The 0.50 default is calibrated on a store of realistic size; tiny
-        # test corpora produce near-zero BM25 magnitudes (idf ~ 0), so pin a
-        # mechanics-level gate — these tests exercise behavior, not calibration.
-        "prefetch_min_match": 0.25,
     })
     p.initialize("sess_A", hermes_home=str(tmp_path), platform="cli",
                  agent_context="primary")

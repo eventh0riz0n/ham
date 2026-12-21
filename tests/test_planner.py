@@ -81,7 +81,6 @@ def _provider(tmp_path, *, enabled, caller=None, context="primary", **extra):
         "extract_enabled": False,
         "extract_provider": "provider-x",
         "extract_model": "model-y",
-        "prefetch_min_match": 0.25,
         "planner_enabled": enabled,
         **extra,
     }

@@ -180,8 +180,10 @@ under 80 characters get the previous turn prepended) and runs two lanes:
 fastembed cosine over fact embeddings, and SQLite FTS5 BM25
 (diacritics-insensitive), fused with Reciprocal Rank Fusion. A fact is
 injected only if its `match_score` (query-relatedness alone, no recency or
-importance) clears `prefetch_min_match`. Facts injected within the last 3
-turns are not repeated.
+importance) clears `prefetch_min_match`. In a store of fewer than about 140
+entries, where BM25 cannot yet tell rare words from common ones, the vector
+lane carries more of `match_score`, so the same gate works from the first
+facts. Facts injected within the last 3 turns are not repeated.
 
 **Extraction.** At session end, before context compression and on `/reset`,
 the buffered turns are first written to a journal in the database, then one

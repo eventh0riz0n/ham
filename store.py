@@ -24,6 +24,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import math
 import re
 import sqlite3
 import struct
@@ -182,6 +183,29 @@ def _fts_query(query: str) -> str:
     """Quote each word token so FTS5 never sees MATCH syntax."""
     words = re.findall(r"\w+", query, re.UNICODE)
     return " OR ".join(f'"{w}"' for w in words[:24])
+
+
+# FTS index rows of the labeled store the default prefetch_min_match (0.50)
+# was calibrated on. BM25 term weights (IDF) grow with the log of the row
+# count, so a smaller index cannot reach the BM25 magnitudes behind that
+# calibration.
+BM25_CALIBRATION_ROWS = 140
+
+
+def bm25_reach(n_rows: int) -> float:
+    """Share of the calibrated BM25 magnitude an index of n_rows can reach.
+
+    Ratio of the FTS5 IDF of a term found in one row, ln((n - 0.5) / 1.5),
+    to its value at the calibration size: the rare, specific words are what
+    make a fact a lexical match. FTS5 floors IDF near zero once a term is in
+    half the rows, so in a 2-row index every BM25 score is ~0. 1.0 at and
+    above the calibration size.
+    """
+    if n_rows >= BM25_CALIBRATION_ROWS:
+        return 1.0
+    if n_rows <= 2:
+        return 0.0
+    return math.log((n_rows - 0.5) / 1.5) / math.log((BM25_CALIBRATION_ROWS - 0.5) / 1.5)
 
 
 class HamStore:
@@ -814,7 +838,14 @@ class HamStore:
             )
         }
 
-        import math
+        # Divide by the best vec+BM25 score this index can give: 0.8 from the
+        # calibration size up (unchanged); less in a smaller store, whose low
+        # IDF caps the BM25 part (bm25_reach), so prefetch_min_match keeps its
+        # meaning from the first facts on. BM25 scores over every row, history
+        # included.
+        n_rows = self.conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
+        match_norm = 0.5 + 0.3 * bm25_reach(n_rows)
+
         scored = []
         for fid in candidates:
             row = rows.get(fid)
@@ -833,7 +864,7 @@ class HamStore:
             imp = float(row["importance"])
             if vec is not None:
                 score = 0.5 * max(0.0, vec) + 0.3 * bm + 0.1 * rec + 0.1 * imp
-                match = (0.5 * max(0.0, vec) + 0.3 * bm) / 0.8
+                match = min(1.0, (0.5 * max(0.0, vec) + 0.3 * bm) / match_norm)
             else:
                 score = 0.6 * bm + 0.2 * rec + 0.2 * imp
                 match = bm
