@@ -47,6 +47,12 @@ HAM keeps its data local. What that does and does not mean:
 - **Automation isolation.** Sessions with a non-primary agent context
   (cron, subagent, memory flush) are never buffered or extracted and never
   use the planner, so automation transcripts cannot pollute user facts.
+- **Several people, one store.** With `capture_user_ids` set, only the
+  listed people's sessions are buffered and extracted; everyone else (and
+  any session without a user id, such as the CLI) gets recall and explicit
+  writes only. Recall is not per person: anyone who can talk to the agent
+  may be shown any stored fact. Use a separate Hermes profile with its own
+  database for people who must not see each other's facts.
 
 ## Treat the database as private data
 

@@ -37,6 +37,8 @@ Config (all optional), in config.yaml:
       extract_model: ""
       extract_reasoning_effort: ""
       extract_allow_fallback: false   # effective where the host has per-call fallback control
+      capture_user_ids: []      # automatic capture only for these gateway user ids;
+                                # empty = every session. Recall stays shared.
       alias_expansion: false    # LLM search-aliases for new facts (see CHANGELOG 2.2.0)
       planner_enabled: false    # LLM writes 1-3 recall queries before each turn (opt-in)
       planner_provider: ""      # empty = extract_provider
@@ -153,6 +155,44 @@ def ack_words(extra: Any = None) -> frozenset:
 def is_ack_message(message: str, words: frozenset = _prompts.ACK_WORDS) -> bool:
     """True when the message is only acknowledgement words, emoji or punctuation."""
     return all(w in words for w in re.findall(r"\w+", _fold(message)))
+
+
+# Session context for a person not on ``capture_user_ids``: recall and explicit
+# writes work, automatic capture does not.
+NOT_LISTED_CONTEXT = "not_owner"
+
+
+def capture_user_ids(value: Any) -> Optional[frozenset]:
+    """The ``capture_user_ids`` setting as a set of id strings; None when it is off.
+
+    Accepts a list, or a single id as a string or an integer (a string may hold
+    several ids separated by commas or spaces). Empty means off. An unusable
+    value keeps the restriction on with nobody listed, so a typo never widens
+    automatic capture.
+    """
+    if isinstance(value, (str, int)) and not isinstance(value, bool):
+        items: List[Any] = [value]
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        items = list(value)
+    elif not value:
+        return None
+    else:
+        logger.warning("HAM: plugins.ham.capture_user_ids must be a list of user ids; "
+                       "automatic capture is off for every session until it is fixed")
+        return frozenset()
+    ids: Set[str] = set()
+    unusable = False
+    for item in items:
+        if isinstance(item, bool) or not isinstance(item, (str, int)):
+            unusable = True
+            continue
+        ids.update(part for part in re.split(r"[\s,]+", str(item)) if part)
+    if unusable:
+        logger.warning("HAM: plugins.ham.capture_user_ids entries must be ids (strings or "
+                       "integers); entries of another type match nobody")
+    if not ids and not unusable:
+        return None
+    return frozenset(ids)
 
 
 def build_planner_payload(message: str, prev_user: str = "", prev_asst: str = "") -> str:
@@ -358,6 +398,11 @@ class HamMemoryProvider(MemoryProvider):
         # / prompts overrides (see prompts.py).
         self._prompts = _prompts.resolve_prompts(self._config)
         self._ack_words = ack_words(self._config.get("ack_words"))
+        # None = everyone's sessions are captured (the default).
+        self._capture_only = capture_user_ids(self._config.get("capture_user_ids"))
+        # sid -> last (user, assistant) turn of a session that is not captured;
+        # recall context only, never journaled or extracted.
+        self._context_turn: Dict[str, Tuple[str, str]] = {}
 
         self._top_k = int(self._config.get("prefetch_top_k", 4))
         # 0.50 from the labeled bench: max-recall plateau ends at 0.45, junk
@@ -422,6 +467,7 @@ class HamMemoryProvider(MemoryProvider):
             {"key": "extract_model", "description": "Extraction LLM model", "default": ""},
             {"key": "extract_reasoning_effort", "description": "Extraction reasoning effort", "default": ""},
             {"key": "extract_allow_fallback", "description": "Allow extraction to use a different provider/model (only on hosts with per-call fallback control)", "default": "false", "choices": ["true", "false"]},
+            {"key": "capture_user_ids", "description": "Automatic capture only for these gateway user ids, comma-separated (empty = every session; the CLI has no user id). Recall stays shared with everyone", "default": ""},
             {"key": "planner_enabled", "description": "LLM query planner: 1-3 recall queries per turn (opt-in; falls back to the plain query on any failure)", "default": "false", "choices": ["true", "false"]},
             {"key": "planner_provider", "description": "Planner LLM provider (empty = extract_provider)", "default": ""},
             {"key": "planner_model", "description": "Planner LLM model (empty = extract_model)", "default": ""},
@@ -464,6 +510,15 @@ class HamMemoryProvider(MemoryProvider):
         # still name it as the platform; its transcript is not a conversation.
         if self._agent_context == "primary" and kwargs.get("platform") == "flush":
             self._agent_context = "flush"
+        # capture_user_ids: automatic capture only for the listed people. A
+        # session without a user id (the CLI, for example) is not listed.
+        only = self._capture_only
+        if only is not None and self._agent_context == "primary":
+            ids = {str(kwargs.get(key) or "").strip() for key in ("user_id", "user_id_alt")}
+            if not (ids - {""}) & only:
+                self._agent_context = NOT_LISTED_CONTEXT
+                logger.info("HAM: automatic capture off for this session "
+                            "(user not in plugins.ham.capture_user_ids)")
         embed_model = str(self._config.get("embed_model") or DEFAULT_EMBED_MODEL)
         db_path = self._resolve_db_path(hermes_home)
         self._store = HamStore(db_path, embed_model=embed_model)
@@ -518,11 +573,12 @@ class HamMemoryProvider(MemoryProvider):
     def _prev_turn(self, sid: str) -> Tuple[str, str]:
         # Last completed (user, assistant) pair buffered by sync_turn; empty on
         # a session's first turn, after a restart, and after extraction cleared it.
+        # A session that is not captured keeps only that last pair, for recall.
         with self._buffer_lock:
             buf = self._turn_buffer.get(sid)
             if buf:
                 return buf[-1]
-        return "", ""
+            return self._context_turn.get(sid, ("", ""))
 
     def _recent_injected(self, sid: str) -> Set[int]:
         turns = self._injected_recent.get(sid)
@@ -669,8 +725,9 @@ class HamMemoryProvider(MemoryProvider):
         self._injected_recent.setdefault(sid, deque(maxlen=DEDUP_TURNS)).append(set(ids))
 
     def _planner_active(self) -> bool:
-        # Only the user's own conversation; cron/flush keep the plain query.
-        return self._planner_enabled and self._agent_context == "primary"
+        # Conversations, captured or not (the planner only improves recall);
+        # cron/subagent/flush keep the plain query.
+        return self._planner_enabled and self._agent_context in ("primary", NOT_LISTED_CONTEXT)
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         sid = session_id or self._session_id
@@ -705,12 +762,19 @@ class HamMemoryProvider(MemoryProvider):
 
     def sync_turn(self, user_content: str, assistant_content: str, *,
                   session_id: str = "", messages: Optional[List[Dict[str, Any]]] = None) -> None:
+        sid = session_id or self._session_id
+        turn = ((user_content or "")[:2000], (assistant_content or "")[:2000])
+        if self._agent_context == NOT_LISTED_CONTEXT:
+            # Not captured (capture_user_ids); keep only the last turn in memory
+            # so a short follow-up still gets its topic for recall.
+            with self._buffer_lock:
+                self._context_turn[sid] = turn
+            return
         if self._agent_context != "primary":
             return  # never learn user facts from cron/subagent transcripts
-        sid = session_id or self._session_id
         with self._buffer_lock:
             buf = self._turn_buffer.setdefault(sid, [])
-            buf.append(((user_content or "")[:2000], (assistant_content or "")[:2000]))
+            buf.append(turn)
             if len(buf) > MAX_BUFFERED_TURNS:
                 del buf[: len(buf) - MAX_BUFFERED_TURNS]
 
@@ -742,7 +806,9 @@ class HamMemoryProvider(MemoryProvider):
             else:
                 taken = []
             turns = taken or list(self._turn_buffer.get(sid, []))
-        if not turns and messages:
+        # With capture_user_ids on, the host transcript of a shared thread can
+        # hold other people's turns; only the turns buffered here are used.
+        if not turns and messages and self._capture_only is None:
             turns = _extract.turns_from_messages(messages)
         if not turns:
             return None, {"ran": False, "skipped_reason": "no turns"}
@@ -840,15 +906,21 @@ class HamMemoryProvider(MemoryProvider):
                     target=self._process_pending_extraction, args=(item,), daemon=True,
                     name="ham-extract-reset",
                 ).start()
+            with self._buffer_lock:
+                self._context_turn.pop(old_sid, None)
         elif old_sid and old_sid != new_session_id:
             # Logical continuation (/branch, compression) — carry the buffer over.
             with self._buffer_lock:
                 buf = self._turn_buffer.pop(old_sid, None)
                 if buf:
                     self._turn_buffer.setdefault(new_session_id, []).extend(buf)
+                last = self._context_turn.pop(old_sid, None)
+                if last:
+                    self._context_turn[new_session_id] = last
         if rewound:
             with self._buffer_lock:
                 self._turn_buffer.pop(new_session_id, None)
+                self._context_turn.pop(new_session_id, None)
             self._injected_recent.pop(new_session_id, None)
         if old_sid and old_sid != new_session_id:
             self._injected_recent.pop(old_sid, None)
@@ -856,7 +928,12 @@ class HamMemoryProvider(MemoryProvider):
 
     def on_memory_write(self, action: str, target: str, content: str,
                         metadata: Optional[Dict[str, Any]] = None) -> None:
-        """Mirror built-in MEMORY.md/USER.md adds so curated facts are searchable."""
+        """Mirror built-in MEMORY.md/USER.md adds so curated facts are searchable.
+
+        Not limited by ``capture_user_ids``: the built-in memory tool is an
+        explicit agent action (like ``ham_memory`` remember), and its text is
+        already stored and injected by the built-in memory itself.
+        """
         if not self._store or action not in ("add", "replace") or not content:
             return
         try:

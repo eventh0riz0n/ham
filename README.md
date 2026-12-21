@@ -126,6 +126,7 @@ All keys are optional, under `plugins.ham` in `config.yaml`.
 | `extract_model` | `""` | Extraction model |
 | `extract_reasoning_effort` | `""` | Extraction reasoning effort; empty = model default |
 | `extract_allow_fallback` | `false` | Let the host switch extraction to another provider/model. Effective only on hosts whose auxiliary client accepts `allow_fallback`; elsewhere the host's own fallback policy applies |
+| `capture_user_ids` | `[]` (= every session) | Automatic capture only for sessions of these gateway user ids; see [Several people, one agent](#several-people-one-agent). Recall stays shared |
 | `alias_expansion` | `false` | LLM search aliases for new facts |
 | `planner_enabled` | `false` | Recall query planner |
 | `planner_provider` | `""` | Empty = `extract_provider` |
@@ -140,6 +141,39 @@ All keys are optional, under `plugins.ham` in `config.yaml`.
 | `review_reasoning_effort` | `""` | Empty = `extract_reasoning_effort` |
 
 HAM ships no provider or model names: use the ones your Hermes knows.
+
+### Several people, one agent
+
+By default HAM learns from every conversation and attributes what it learns
+to the owner. When other people can also talk to the agent (a shared bot, a
+group chat), list the people whose conversations HAM should learn from:
+
+```yaml
+plugins:
+  ham:
+    capture_user_ids: ["123456789", "U0EXAMPLE1"]
+```
+
+- Use the user ids the Hermes gateway reports for each platform (the
+  `user_id` it passes to memory providers; `user_id_alt` matches too). Quote
+  them: YAML reads an unquoted id with a leading zero as a different number.
+  A single id may be given as a plain string or number, and a string may
+  hold several ids separated by commas.
+- Sessions of anyone else get no automatic capture: no turn buffering, no
+  extraction at session end, before compression or on `/reset`. That
+  includes sessions without a user id, such as the CLI.
+- For listed people only the turns HAM buffered in their own session are
+  extracted, never the full host transcript, which in a shared thread can
+  contain other people's messages.
+- Recall, the recall planner and explicit writes (`ham_memory` remember, and
+  the built-in memory tool, which HAM mirrors) keep working for everyone.
+- **Recall is still shared.** There is one fact store per Hermes profile, so
+  anyone who can talk to the agent may be shown stored facts, including
+  facts learned from the listed people. Give other people a separate Hermes
+  profile, with its own database, if that must not happen.
+- An unusable value (for example a mapping) keeps the restriction on with
+  nobody listed and logs a warning, so a typo never widens capture. Empty or
+  unset means every session is captured, as before.
 
 ## Adapt HAM to your agent
 
@@ -214,7 +248,8 @@ LLM call returns `add` / `update` / `supersede` / `noop` operations against
 the nearest existing facts plus a short episode summary. A failed call keeps
 the journal entry; `hermes ham replay-pending` retries it. Only the primary
 conversation is extracted: cron, subagent and memory-flush runs never write
-facts automatically.
+facts automatically, and neither do sessions of people who are not on
+`capture_user_ids` when that list is set.
 
 **Recall query planner** (`planner_enabled`). Before each turn of the primary
 conversation a small LLM call (reasoning off) writes 1-3 search queries from
@@ -328,6 +363,9 @@ shipped).
   leaves your machine; use a local model if it must not.
 - **Logs:** ids, counts, timings and error categories. Not conversation
   text, queries or model replies.
+- **Who sees what:** recall is not per person. Anyone who can talk to the
+  agent may be shown stored facts; `capture_user_ids` limits what is learned
+  automatically, not what is recalled.
 
 See `docs/PRIVACY.md`.
 
