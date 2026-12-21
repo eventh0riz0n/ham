@@ -1,5 +1,39 @@
 # Changelog
 
+## 3.0.1 - 2026-12-21
+
+Installs on current Hermes releases, recalls facts from the first few on, and
+can limit automatic capture to chosen people. No database change; an upgrade
+from 3.0.0 needs no migration.
+
+### Fixed
+- **Install on current Hermes.** The exact dependency pins conflicted with
+  Hermes' own (`numpy==2.5.4` against `numpy==2.5.5`), so
+  `hermes plugins install` could not resolve them. They are now ranges:
+  `fastembed>=0.8.0,<0.9`, `numpy>=2.0,<3`, `onnxruntime>=1.19,<2`. The
+  versions 3.0.0 pinned still satisfy them.
+- **Automatic recall in small stores.** With only a handful of facts the
+  right ones were found but not injected: BM25 word weights are close to zero
+  in a tiny index, so a fact needed a cosine of about 0.8 to clear the default
+  `prefetch_min_match: 0.50`. `match_score` is now divided by the best score
+  the index can reach (`store.bm25_reach`). Stores of 140 rows or more,
+  superseded facts and episodes included, score exactly as before.
+
+### Added
+- **`capture_user_ids`** (default empty = every session, as before): learn
+  automatically only from the listed gateway user ids. Everyone else,
+  including the CLI, keeps recall, the planner and explicit writes, and
+  nothing is extracted from their sessions. While it is set, extraction uses
+  only the turns HAM buffered itself, never the host transcript. Recall stays
+  shared: anyone who can talk to the agent may be shown stored facts.
+
+### Changed
+- `scripts/check-runtime.py` decides by the real embedding probe alone and
+  prints the installed versions for information; there is no second version
+  list to maintain.
+- If you lowered `prefetch_min_match` to work around the small-store problem,
+  check it again: under 140 rows the same value now lets more facts through.
+
 ## 3.0.0 - 2026-12-12
 
 Durable extraction, fail-closed health checks, an opt-in recall planner,
